@@ -24,7 +24,7 @@ ACCOUNTS_CONFIG = [
 
         # 메일팡 발송(선택): Gmail에서 Pang을 누른 초안을 이 계정 SMTP로 보냄. 쓰지 않으면 "pang" 전체를 지우세요.
         "pang": {
-            # 터널 사용 여부(필수, 둘 중 하나):
+            # 메일팡 터널 사용 여부(필수, 둘 중 하나):
             #   SMTP 직접 접속이 되는 서버 → {"use": False}
             #   서버 IP가 막혀 SMTP가 거부되면 → 메일팡 터널을 배포하고 아래처럼
             "tunnel": {"use": True, "url": "wss://mailpang-tunnel.<내 계정>.workers.dev", "token": "터널에 넣은 TUNNEL_TOKEN 값"},
