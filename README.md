@@ -48,8 +48,7 @@ Gmail 작성창 ── Pang ──▶ 초안 저장(숨은참조 표시)
 1. `MailPangDaemon/` 폴더를 서버에 올립니다.
 2. 필요한 라이브러리 설치: `pip install -r requirements.txt`
 3. `config.example.py`를 `config.py`로 복사해 값을 채웁니다(설명은 파일 안 주석).
-   - SMTP 직접 접속이 되면 `"tunnel": {"use": False}`
-   - 막혀 있으면 아래 3번 터널을 먼저 배포하고 `"use": True`와 주소·토큰을 적습니다.
+   - 처음에는 `"tunnel": {"use": False}`로 둡니다.
 4. **Gmail 토큰 만들기**: 로그인 창(브라우저)이 필요하므로 **PC에서 한 번** 실행합니다.
    PC의 같은 폴더에 `config.py`·`client_secret.json`을 두고 `python MailPangDaemon.py once` → 로그인 → 생긴 `token_*.json`을 서버로 복사합니다.
    (`once`처럼 인자를 주면 화면에 로그를 보여 줍니다. 메일 이관이 실제로 일어나니 Ctrl+C로 멈추세요.)
@@ -58,13 +57,15 @@ Gmail 작성창 ── Pang ──▶ 초안 저장(숨은참조 표시)
    * * * * * /usr/bin/flock -n /tmp/MailPangDaemon.lock -c "cd /home/<사용자>/MailPang/MailPangDaemon && python3 MailPangDaemon.py"
    ```
 6. 로그 `MailPangDaemon.log`(5MB×5개 순환)에서 `연결 완료`를 확인합니다. 설정이 틀리면 로그와 Gmail 알림 메일(`[MailPang Error]`)로 알려 줍니다.
+7. **시험 메일 1통 보내기**(Pang을 쓸 때만): `python3 smtp_test.py <계정 id>` — 자기 주소로 실제 발송합니다.
+   `성공(경로: 직접)`이면 터널은 필요 없습니다. 서버 IP 차단(`SBL`·`RBL`·`553` 등)으로 실패하면 아래 3번 터널을 구성합니다.
 
 데몬은 매일 오전 8시에 한 번 스스로 재시작합니다(cron이 다시 띄움).
 
 ### 3. 메일팡 터널 (필요할 때만)
 1. `MailPangTunnel/` 폴더에서 Cloudflare에 로그인한 뒤 `npx wrangler deploy`
 2. 터널 토큰(긴 임의 문자열)을 넣습니다: `npx wrangler secret put TUNNEL_TOKEN`
-3. 데몬 `config.py`의 `pang.tunnel`에 `"url": "wss://mailpang-tunnel.<내 계정>.workers.dev"`, `"token": "<같은 토큰>"`
+3. 데몬 `config.py`의 `pang.tunnel`을 `"use": True`, `"url": "wss://mailpang-tunnel.<내 계정>.workers.dev"`, `"token": "<같은 토큰>"`으로 바꾸고, `smtp_test.py`로 다시 시험합니다(`경로: 터널`).
 4. 허용된 SMTP 서버만 연결됩니다(`worker.js`의 `ALLOWED_HOSTS`: 비즈메카·네이버·다음·카카오). 다른 서버를 쓰면 여기에 추가 후 다시 배포하세요.
 
 ### 4. 메일팡 (크롬 확장)

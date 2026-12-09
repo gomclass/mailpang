@@ -110,9 +110,9 @@ IMAP은 SSL(993 포트)로 접속합니다.
    sudo pip3 install -r requirements.txt --break-system-packages
    ```
    (`--break-system-packages`가 싫다면 가상환경(venv)을 만들어 설치하고, 아래 cron의 `python3`를 그 가상환경의 python 경로로 바꾸세요.)
-3. **폴더 만들고 파일 올리기**: 서버에 `~/MailPang/MailPangDaemon/`을 만들고 다음 4개를 올립니다.
-   `MailPangDaemon.py`, `config.py`, `client_secret.json`, `token_*.json`
-   예(PC에서): `scp MailPangDaemon.py config.py client_secret.json token_main.json <사용자>@<서버주소>:MailPang/MailPangDaemon/`
+3. **폴더 만들고 파일 올리기**: 서버에 `~/MailPang/MailPangDaemon/`을 만들고 다음 5개를 올립니다.
+   `MailPangDaemon.py`, `smtp_test.py`, `config.py`, `client_secret.json`, `token_*.json`
+   예(PC에서): `scp MailPangDaemon.py smtp_test.py config.py client_secret.json token_main.json <사용자>@<서버주소>:MailPang/MailPangDaemon/`
 4. **비밀 파일 권한 잠그기**: `chmod 600 ~/MailPang/MailPangDaemon/{config.py,client_secret.json,token_*.json}`
 5. **cron 등록**(`crontab -e`로 열어 맨 아래에 한 줄 추가):
    ```
@@ -122,10 +122,17 @@ IMAP은 SSL(993 포트)로 접속합니다.
 6. **확인**(1~2분 뒤): `tail -n 30 ~/MailPang/MailPangDaemon/MailPangDaemon.log`
    - `메일팡 데몬 v0.9.0 시작` → 계정마다 `연결 완료`가 보이면 정상입니다.
    - `메일팡 설정 오류`가 보이면 config를 고치고 데몬을 재시작합니다(아래 "재시작").
-7. **SMTP가 되는지 확인**(Pang을 쓸 때만):
-   `python3 -c "import smtplib;s=smtplib.SMTP_SSL('<SMTP 주소>',465,timeout=15);print(s.ehlo()[0]);s.quit()"`
-   - `250`이 나오면 직접 발송 가능 → `"tunnel": {"use": False}` 그대로.
-   - 접속이 안 되거나 이후 Pang 발송에서 "Listed by SBL", "RBL", 553 같은 거부가 나오면 서버 IP가 차단된 것 → ⑥ 터널을 씁니다.
+7. **SMTP로 시험 메일 1통 보내기**(Pang을 쓸 때만, 계정마다): 터널이 필요한지 여기서 판단합니다.
+   ```
+   cd ~/MailPang/MailPangDaemon && python3 smtp_test.py <계정 id>
+   ```
+   config의 `pang` 설정 그대로, 데몬과 같은 발송 코드로 **`pang.from` 주소(자기 자신)에게** 시험 메일을 실제로 보냅니다.
+   다른 주소로 받으려면 끝에 주소를 붙입니다(`python3 smtp_test.py <계정 id> me@example.com`). 비밀번호는 출력하지 않습니다.
+   - `성공(경로: 직접)` + 받은편지함에 `[MailPang] SMTP 시험 메일` 도착 → 터널 필요 없음. `"tunnel": {"use": False}` 그대로 둡니다.
+   - `Listed by SBL`, `RBL`, `553`·`554` 같은 거부, 또는 접속 자체가 안 됨 → 서버 IP가 차단된 것 → **⑥ 터널을 구성**합니다.
+   - 로그인 실패(`535` 등) → 터널 문제가 아닙니다. 아이디·비밀번호(앱 비밀번호)와 ①의 SMTP 사용 설정을 확인합니다.
+   - AI 에이전트: 결과를 사용자에게 먼저 알리고, 차단일 때만 ⑥을 진행하세요.
+   (접속만 보는 확인은 통과해도, 서버에 따라 차단이 실제로 보낼 때 드러나므로 시험 메일로 확인합니다.)
 
 **재시작**: `pgrep -f "python3 MailPangDaemon.py"`로 번호(PID)를 확인하고 `kill <PID>` → cron이 1분 안에 다시 띄웁니다.
 
@@ -170,7 +177,8 @@ curl -i -H "Authorization: Bearer <터널 토큰>" "https://mailpang-tunnel.<내
 ### 6-4. 데몬에 연결
 1. 서버 `config.py`의 해당 계정 `pang.tunnel`을 바꿉니다:
    `{"use": True, "url": "wss://mailpang-tunnel.<내 계정>.workers.dev", "token": "<터널 토큰>"}` (주소는 `https://`가 아니라 **`wss://`**)
-2. 데몬을 재시작합니다(⑤의 "재시작"). 다음 Pang 발송 로그에 `경로: 터널 <지역>`이 보이면 성공입니다.
+2. 시험 메일을 다시 보냅니다: `python3 smtp_test.py <계정 id>` → `성공(경로: 터널 <지역>)`이 나오고 메일이 오면 성공입니다.
+3. 데몬을 재시작합니다(⑤의 "재시작"). 이후 Pang 발송 로그에도 `경로: 터널 <지역>`이 보입니다.
 
 ---
 

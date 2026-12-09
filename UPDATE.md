@@ -10,7 +10,7 @@
 
 ## 메일팡 데몬
 
-교체할 파일: `MailPangDaemon/MailPangDaemon.py` (버전 안내에 따라 `requirements.txt`)
+교체할 파일: `MailPangDaemon/MailPangDaemon.py`, `MailPangDaemon/smtp_test.py`(SMTP 시험용, 없으면 새로 받기) (버전 안내에 따라 `requirements.txt`)
 
 1. **현재 버전 확인**: `grep MAILPANG_DAEMON_VERSION MailPangDaemon.py`
 2. **백업**: `cp MailPangDaemon.py MailPangDaemon.py.<현재버전>.bak`
