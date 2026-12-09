@@ -1,0 +1,13 @@
+# 메일팡 터널(MailPang Tunnel) — 메일팡 데몬의 SMTP 발송용 Worker — 대상 주소는 호출마다 ?host=&port= 로 받음(허용 목록은 worker.js)
+# 배포: 이 폴더에서 `npx wrangler deploy` (자기 Cloudflare 계정에 로그인한 상태에서)
+# 시크릿 TUNNEL_TOKEN 은 `npx wrangler secret put TUNNEL_TOKEN`으로 넣는다(파일에 쓰지 않음).
+# 이 폴더는 데몬을 돌리는 서버에 올리지 않아도 된다(Cloudflare에만 배포).
+
+name = "mailpang-tunnel"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+[observability]
+enabled = true             # 연결 열림·닫힘 로그만 남긴다(메일 내용은 암호화돼 있어 볼 수 없음)

@@ -1,0 +1,245 @@
+# INSTALL.md — 메일팡 첫 설치 가이드
+
+사람이 따라 해도 되고, AI 에이전트에게 "INSTALL.md대로 메일팡을 설치해 줘"라고 맡겨도 됩니다.
+AI에게 맡길 때도 **로그인·비밀번호 입력·동의 화면은 사용자가 직접** 해야 하는 단계가 있습니다(표시: 👤).
+
+> **AI 에이전트에게**: `config.py`, `client_secret.json`, `token_*.json`의 내용을 출력·전송·커밋하지 마세요.
+> 비밀번호·토큰 값은 사용자에게 직접 입력하게 하고, 단계가 실패하면 추측으로 진행하지 말고 멈춰서 알리세요.
+
+---
+
+## 0. 무엇이 필요한가
+
+| 준비물 | 설명 |
+|---|---|
+| Gmail 계정 | 메일을 모아 볼 곳 |
+| 옮겨 올 메일 계정 | 회사 메일·네이버·다음·카카오 등(IMAP 지원) |
+| 리눅스 서버 1대 | 24시간 켜져 있어야 함. Python 3.12 이상(Ubuntu 24.04 기본 Python이 3.12). 없으면 **[부록 A. 오라클 클라우드 무료 서버](#부록-a-오라클-클라우드-무료-서버-만들기-)** |
+| PC 1대 | 크롬(메일팡 확장), Python(Gmail 토큰을 처음 한 번 만들 때) |
+| Cloudflare 계정 | **서버에서 SMTP가 막힐 때만** 필요(무료) |
+
+설치 순서: **⓪ 크롬 웹 스토어에서 메일팡 확장 → ① 메일 계정 설정 → ② Google 인증 파일 → ③ config 작성 → ④ Gmail 토큰(PC) → ⑤ 서버 설치 → ⑥ (필요 시) 터널 → ⑦ 시험**
+
+---
+
+## ⓪ 메일팡 확장 설치 (크롬 웹 스토어) 👤
+
+- 크롬 웹 스토어에서 "메일팡(MailPang)"을 설치합니다(등록 준비 중). 확장은 이 저장소가 아니라 **스토어로만 배포**합니다.
+- Gmail을 새로고침하면 작성창의 보내기 버튼 옆에 주황색 **Pang** 버튼이 생깁니다.
+- 확장만으로는 메일이 나가지 않습니다. Pang 버튼은 초안을 표시해 두고, 실제 발송은 아래에서 설치하는 **메일팡 데몬**이 합니다.
+
+---
+
+## ① 메일 계정에서 IMAP·SMTP 사용 켜기 👤
+
+각 메일 서비스 웹메일의 환경설정에서 **IMAP/SMTP 사용**을 켜 주세요.
+**2단계 인증을 쓰는 계정은 일반 비밀번호 대신 "앱 비밀번호(애플리케이션 비밀번호)"** 를 만들어 config에 넣어야 합니다.
+
+| 서비스 | IMAP 주소 | SMTP 주소 | SMTP 보안(security) |
+|---|---|---|---|
+| 네이버 | `imap.naver.com` | `smtp.naver.com` | `ssl`(465) 또는 `starttls`(587) |
+| 다음 | `imap.daum.net` | `smtp.daum.net` | `ssl`(465)만 |
+| 카카오 | `imap.kakao.com` | `smtp.kakao.com` | `ssl`(465)만 |
+| 비즈메카 | `ezmail.bizmeka.com` | `ezsmtp.bizmeka.com` | `ssl`(465) |
+| 그 밖의 회사 메일 | 메일 관리자에게 IMAP/SMTP 주소·포트를 물어보세요 | | |
+
+IMAP은 SSL(993 포트)로 접속합니다.
+
+---
+
+## ② Google 인증 파일(client_secret.json) 만들기 👤
+
+메일팡 데몬은 Gmail API로 메일을 넣고(이관), 초안을 읽고, 알림을 보냅니다. 그 허가를 받는 파일입니다.
+
+1. https://console.cloud.google.com/ 에 메일을 모을 Gmail 계정으로 로그인 → 위쪽 프로젝트 선택 → **새 프로젝트**(이름 예: mailpang).
+2. **API 및 서비스 → 라이브러리** → "Gmail API" 검색 → **사용**.
+3. **API 및 서비스 → OAuth 동의 화면**(또는 "Google 인증 플랫폼")
+   - 사용자 유형 **외부**, 앱 이름(예: mailpang), 지원 이메일·개발자 연락처는 본인 Gmail.
+   - 범위(Scopes)는 추가하지 않아도 됩니다.
+   - 대상(테스트 사용자)에 본인 Gmail 추가.
+   - **게시 상태를 "프로덕션으로 게시"** 로 바꿉니다.
+     "테스트" 상태로 두면 **인증이 7일마다 만료**되어 데몬이 멈춥니다.
+     본인만 쓰는 앱은 Google 검증 없이도 쓸 수 있습니다(로그인 때 "확인되지 않은 앱" 경고가 나오면 "고급 → 이동"을 누르면 됩니다).
+4. **API 및 서비스 → 사용자 인증 정보 → 사용자 인증 정보 만들기 → OAuth 클라이언트 ID**
+   - 애플리케이션 유형 **데스크톱 앱** → 만들기 → **JSON 다운로드**.
+5. 내려받은 파일 이름을 **`client_secret.json`** 으로 바꿉니다.
+
+---
+
+## ③ config.py 작성
+
+1. 이 저장소를 내려받습니다(GitHub의 Code → Download ZIP, 또는 `git clone`).
+2. `MailPangDaemon/config.example.py`를 같은 폴더에 **`config.py`** 로 복사합니다.
+3. 파일 안 주석을 보며 계정마다 값을 채웁니다.
+   - `id`: 계정 이름(로그용, 서로 다르게)
+   - `imap`: ①의 IMAP 주소, 아이디, 비밀번호(또는 앱 비밀번호)
+   - `gmail.token_file`: 예 `token_main.json` (같은 Gmail로 모으면 모든 계정이 같은 파일)
+   - `success_action`/`error_action`: 옮긴 뒤 원본 처리(`읽음처리`/`휴지통이동`/메일함 이름)
+   - 보낸메일 동기화를 쓰려면 `send_success_action`·`send_error_action`에 **원본 서버에 미리 만든 메일함 이름**
+   - Pang 발송을 쓸 계정에만 `pang`:
+     - `tunnel`: 우선 `{"use": False}`로 두고, ⑤에서 SMTP가 막히면 ⑥ 후 바꿉니다.
+     - `smtp.host`/`security`: ①의 표
+     - `from`: 받는 사람에게 보일 이름과 주소, 예 `"홍길동 <hong@example.com>"`
+
+설정이 틀리면 데몬이 시작할 때 로그와 Gmail 알림(`[MailPang Error] 메일팡 설정 오류`)으로 무엇이 틀렸는지 알려 줍니다.
+
+---
+
+## ④ Gmail 토큰 만들기 (PC에서 한 번) 👤
+
+토큰을 처음 만들 때 브라우저 로그인이 필요해서, 화면이 있는 **PC에서** 합니다.
+
+1. PC에 Python 3 설치 후: `python -m pip install -r MailPangDaemon/requirements.txt`
+2. `MailPangDaemon` 폴더에 `config.py`·`client_secret.json`이 있는지 확인.
+3. 그 폴더에서 `python MailPangDaemon.py once` 실행 → 브라우저가 열리면 **메일을 모을 Gmail**로 로그인·허용.
+4. 로그에 `새 인증 토큰이 생성되었습니다`가 보이면 **Ctrl+C로 멈춥니다.**
+   (그대로 두면 PC에서 메일 이관이 시작됩니다. 서버와 동시에 돌리지 마세요.)
+5. 폴더에 생긴 `token_*.json`을 ⑤에서 서버로 옮깁니다.
+
+---
+
+## ⑤ 서버에 메일팡 데몬 설치
+
+아래는 Ubuntu 기준입니다. `<사용자>`는 서버 로그인 아이디(예: ubuntu).
+
+1. **시간대를 한국으로**(매일 오전 8시 정기 재시작·로그 시각 기준):
+   `sudo timedatectl set-timezone Asia/Seoul`
+2. **Python 라이브러리 설치**:
+   ```
+   sudo apt update && sudo apt install -y python3-pip cron
+   sudo pip3 install -r requirements.txt --break-system-packages
+   ```
+   (`--break-system-packages`가 싫다면 가상환경(venv)을 만들어 설치하고, 아래 cron의 `python3`를 그 가상환경의 python 경로로 바꾸세요.)
+3. **폴더 만들고 파일 올리기**: 서버에 `~/MailPang/MailPangDaemon/`을 만들고 다음 4개를 올립니다.
+   `MailPangDaemon.py`, `config.py`, `client_secret.json`, `token_*.json`
+   예(PC에서): `scp MailPangDaemon.py config.py client_secret.json token_main.json <사용자>@<서버주소>:MailPang/MailPangDaemon/`
+4. **비밀 파일 권한 잠그기**: `chmod 600 ~/MailPang/MailPangDaemon/{config.py,client_secret.json,token_*.json}`
+5. **cron 등록**(`crontab -e`로 열어 맨 아래에 한 줄 추가):
+   ```
+   * * * * * /usr/bin/flock -n /tmp/MailPangDaemon.lock -c "cd /home/<사용자>/MailPang/MailPangDaemon && python3 MailPangDaemon.py"
+   ```
+   1분마다 확인해서 데몬이 꺼져 있으면 띄웁니다(이미 돌고 있으면 건너뜀).
+6. **확인**(1~2분 뒤): `tail -n 30 ~/MailPang/MailPangDaemon/MailPangDaemon.log`
+   - `메일팡 데몬 v0.9.0 시작` → 계정마다 `연결 완료`가 보이면 정상입니다.
+   - `메일팡 설정 오류`가 보이면 config를 고치고 데몬을 재시작합니다(아래 "재시작").
+7. **SMTP가 되는지 확인**(Pang을 쓸 때만):
+   `python3 -c "import smtplib;s=smtplib.SMTP_SSL('<SMTP 주소>',465,timeout=15);print(s.ehlo()[0]);s.quit()"`
+   - `250`이 나오면 직접 발송 가능 → `"tunnel": {"use": False}` 그대로.
+   - 접속이 안 되거나 이후 Pang 발송에서 "Listed by SBL", "RBL", 553 같은 거부가 나오면 서버 IP가 차단된 것 → ⑥ 터널을 씁니다.
+
+**재시작**: `pgrep -f "python3 MailPangDaemon.py"`로 번호(PID)를 확인하고 `kill <PID>` → cron이 1분 안에 다시 띄웁니다.
+
+---
+
+## ⑥ 메일팡 터널 (SMTP가 막힐 때만)
+
+**왜 필요한가**: 클라우드 서버(특히 무료 서버)의 IP 대역은 스팸 차단 목록(Spamhaus SBL 등)에 올라 있는 경우가 많아,
+회사 메일 서버가 SMTP 접속을 거부합니다(`553 … Listed by SBL`, `RBL` 등). 메일팡 터널은 **Cloudflare를 거쳐** 접속하게 해 줍니다.
+비밀번호와 메일 내용은 데몬과 메일 서버 사이에서 암호화된 채 지나가므로 터널(Cloudflare)은 볼 수 없습니다.
+
+**비용**: Cloudflare Workers 무료 플랜(하루 요청 10만 건)으로 충분합니다. 메일 1통 = 요청 1건입니다.
+
+### 6-1. Cloudflare 가입 👤
+1. https://dash.cloudflare.com/sign-up 에서 이메일로 가입하고, 받은 메일에서 인증합니다. 도메인은 없어도 됩니다.
+2. 왼쪽 메뉴 **Workers & Pages**(또는 Compute → Workers)에 한 번 들어가 둡니다.
+   처음이면 **workers.dev 하위 주소**(예: `hong123` → `*.hong123.workers.dev`)를 정하라고 나옵니다. 이것이 터널 주소의 `<내 계정>` 부분입니다.
+
+### 6-2. 배포 (PC에서)
+1. https://nodejs.org/ 에서 **LTS** 버전을 설치합니다(설치 후 새 터미널에서 `node -v`로 확인).
+2. 터널 토큰(비밀번호 역할의 긴 임의 문자열)을 만듭니다:
+   `python -c "import secrets;print(secrets.token_urlsafe(32))"` → 나온 값을 안전한 곳에 적어 둡니다.
+3. 저장소의 `MailPangTunnel/` 폴더에서:
+   ```
+   npx wrangler login                      # 👤 브라우저가 열리면 Cloudflare 로그인·허용
+   npx wrangler deploy                     # 끝에 https://mailpang-tunnel.<내 계정>.workers.dev 주소가 나옴
+   npx wrangler secret put TUNNEL_TOKEN    # 👤 2번에서 만든 값을 붙여 넣기
+   ```
+   처음 실행 때 wrangler 설치를 묻으면 `y`. workers.dev 하위 주소를 정하라고 나오면 6-1의 2번처럼 정합니다.
+4. 내 회사 SMTP가 `worker.js`의 `ALLOWED_HOSTS`(비즈메카·네이버·다음·카카오)에 없으면 한 줄 추가하고 다시 `npx wrangler deploy`.
+   (허용 목록은 남이 이 터널을 아무 서버에나 붙는 용도로 쓰지 못하게 막는 장치입니다.)
+
+### 6-3. 터널 확인
+```
+curl -i "https://mailpang-tunnel.<내 계정>.workers.dev/?host=smtp.naver.com&port=465"
+curl -i -H "Authorization: Bearer <터널 토큰>" "https://mailpang-tunnel.<내 계정>.workers.dev/?host=smtp.naver.com&port=465"
+```
+- 첫 줄(토큰 없음) → `404` 이면 정상(아무나 못 씀).
+- 둘째 줄(토큰 있음) → `426` 과 `X-MailPang-Version: 0.9.0` 이 보이면 정상(웹소켓 전용이라 426이 맞습니다).
+- 둘째 줄도 404면 `TUNNEL_TOKEN`이 다르게 들어간 것 → 3번의 `secret put`을 다시 합니다.
+
+### 6-4. 데몬에 연결
+1. 서버 `config.py`의 해당 계정 `pang.tunnel`을 바꿉니다:
+   `{"use": True, "url": "wss://mailpang-tunnel.<내 계정>.workers.dev", "token": "<터널 토큰>"}` (주소는 `https://`가 아니라 **`wss://`**)
+2. 데몬을 재시작합니다(⑤의 "재시작"). 다음 Pang 발송 로그에 `경로: 터널 <지역>`이 보이면 성공입니다.
+
+---
+
+## ⑦ 첫 시험 👤
+
+1. **받기**: 옮겨 올 메일 계정으로 테스트 메일을 보내고, 몇 분 안에 Gmail 받은편지함에 들어오는지 확인합니다.
+2. **보내기**: Gmail에서 본인의 다른 주소로 새 메일을 쓰고 **Pang**을 누릅니다.
+   - 작성창이 닫히고, 몇 초 뒤 상대에게 도착하면 성공입니다.
+   - 데몬 로그: `메일팡 발송 성공: … (경로: 직접 또는 터널 <지역>, …)`
+   - 보낸 메일은 Gmail 보낸편지함에 남고, 임시보관함의 초안은 지워집니다.
+
+---
+
+## 문제가 생겼을 때
+
+| 증상 | 확인할 것 |
+|---|---|
+| 로그에 `메일팡 설정 오류` | 메시지대로 config.py를 고치고 재시작 |
+| `초기 연결 실패` (IMAP) | IMAP 사용 설정(①), 아이디·비밀번호(2단계 인증이면 앱 비밀번호), IMAP 주소 |
+| 7일쯤 지나 Gmail 오류 | OAuth 동의 화면이 "테스트" 상태 → "프로덕션"으로 바꾸고 ④부터 토큰 다시 만들기 |
+| Pang 눌러도 안 나감 | 데몬 로그, 그 계정에 `pang` 설정이 있는지, Gmail 임시보관함에 초안이 남아 있는지 |
+| `SMTP 연결 실패` / `553`·`SBL`·`RBL` | 서버 IP 차단 → ⑥ 터널 |
+| `서버가 STARTTLS를 지원하지 않습니다` | `security`를 `"ssl"`로 |
+| `터널 거절 … target not allowed` | `worker.js`의 `ALLOWED_HOSTS`에 SMTP 주소 추가 후 재배포 |
+| `[MailPang Error]` 메일 | 메일 안의 단계·사유 확인. 고친 뒤 그 초안을 열어 Pang을 다시 누르면 재시도 |
+
+업데이트 방법은 [UPDATE.md](UPDATE.md)를 보세요.
+
+---
+
+## 부록 A. 오라클 클라우드 무료 서버 만들기 👤
+
+오라클 클라우드의 **Always Free(평생 무료)** 서버로 메일팡 데몬을 돌릴 수 있습니다. 메일팡 개발자도 이 서버를 씁니다.
+화면 구성은 자주 바뀌므로 메뉴 이름은 비슷한 것을 찾아 따라가세요.
+
+### A-1. 가입
+1. https://www.oracle.com/kr/cloud/free/ → **무료로 시작하기**.
+2. 이메일 인증, 이름·주소 입력. **신용카드 본인 확인**이 필요합니다(소액 승인 후 취소, Always Free 범위만 쓰면 요금이 나가지 않습니다).
+3. **홈 지역**은 서울(South Korea Central) 또는 춘천(South Korea North)을 고릅니다. **나중에 바꿀 수 없습니다.**
+
+### A-2. 서버(인스턴스) 만들기
+1. 콘솔 → **컴퓨트 → 인스턴스 → 인스턴스 생성**.
+2. 이미지: **Canonical Ubuntu 24.04** (Minimal도 됩니다).
+3. 모양(Shape): **"Always Free 적격"** 표시가 있는 것 — 예: `VM.Standard.E2.1.Micro`(AMD, 메모리 1GB). 메일팡에는 충분합니다.
+   (Ampere A1도 무료지만 자리가 없어 만들어지지 않는 경우가 많습니다.)
+4. **SSH 키**: "개인 키 저장"으로 키 파일(`.key`/`.pem`)을 내려받아 잘 보관합니다. **다시 받을 수 없습니다.**
+5. 나머지는 기본값으로 **생성**. 몇 분 뒤 상태가 "실행 중"이 되면 **공용 IP 주소**를 적어 둡니다.
+
+### A-3. 접속 (Windows PC 기준)
+- Windows 10/11의 터미널(PowerShell)에서: `ssh -i <키 파일 경로> ubuntu@<공용 IP>`
+  (처음 접속 때 `yes`. 키 파일 권한 경고가 나면 키 파일 속성 → 보안에서 본인 계정만 읽을 수 있게 합니다.)
+- 파일 올리기는 `scp`(⑤의 3번) 또는 WinSCP·FileZilla 같은 SFTP 프로그램을 쓰면 됩니다(같은 키 사용).
+
+### A-4. 처음 한 번 할 설정 (서버에서)
+```
+# 메모리 1GB 서버는 스왑 2GB를 만들어 두면 안정적입니다
+sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+
+# 한국 시간
+sudo timedatectl set-timezone Asia/Seoul
+
+# 업데이트와 필요한 프로그램
+sudo apt update && sudo apt upgrade -y
+sudo apt install -y python3-pip cron
+```
+이후 **⑤ 서버에 메일팡 데몬 설치**의 2번부터 이어서 하면 됩니다.
+
+### A-5. 알아 둘 점
+- **오라클 IP는 스팸 차단 목록에 올라 있는 경우가 많습니다.** 회사 SMTP가 거부하면 **⑥ 메일팡 터널**을 쓰세요. (IMAP 받기는 보통 문제없습니다.)
+- 오라클은 CPU를 거의 쓰지 않는 Always Free 인스턴스를 회수할 수 있다고 안내합니다. 메일팡 데몬은 계속 돌기 때문에 보통 해당되지 않지만, 서버가 사라졌다는 메일이 오면 다시 만들어야 합니다(config·토큰 파일은 PC에 따로 보관해 두세요).
+- 보안 업데이트를 자동으로 받으려면: `sudo apt install -y unattended-upgrades` (Ubuntu는 보통 기본으로 켜져 있습니다).

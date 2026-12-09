@@ -1,0 +1,16 @@
+# 비밀 정보 — 절대 커밋 금지
+config.py
+client_secret.json
+token_*.json
+
+# 실행 중 생기는 파일
+*.log
+*.log.*
+processed_ids.json
+*.tmp
+__pycache__/
+*.pyc
+
+# Cloudflare wrangler 로컬 캐시(계정 정보 포함)
+.wrangler/
+node_modules/
