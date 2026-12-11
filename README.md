@@ -53,7 +53,7 @@ Gmail 작성창 ── Pang ──▶ 초안 저장(숨은참조 표시)
    - 처음에는 `"tunnel": {"use": False}`로 둡니다.
 4. **Gmail 토큰 만들기**: 로그인 창(브라우저)이 필요하므로 **PC에서 한 번** 실행합니다.
    PC의 같은 폴더에 `config.py`·`client_secret.json`을 두고 `python MailPangDaemon.py once` → 로그인 → 생긴 `token_*.json`을 서버로 복사합니다.
-   (`once`처럼 인자를 주면 화면에 로그를 보여 줍니다. 메일 이관이 실제로 일어나니 Ctrl+C로 멈추세요.)
+   (`once`처럼 인자를 하나 주면 1회 실행 모드: 화면에 로그를 보여 주고 모든 계정을 한 번 처리한 뒤 스스로 종료합니다. 메일 이관이 실제로 일어나며, 중간에 Ctrl+C로 끊지 마세요.)
 5. cron으로 1분마다 실행(이미 실행 중이면 건너뜀):
    ```
    * * * * * /usr/bin/flock -n /tmp/MailPangDaemon.lock -c "cd /home/<사용자>/MailPang/MailPangDaemon && python3 MailPangDaemon.py"
