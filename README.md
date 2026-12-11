@@ -8,7 +8,7 @@ Gmail의 "다른 계정에서 메일 확인(POP3·Gmailify)"과 "다른 주소�
 - **받기**: 내 메일 서버(IMAP)의 새 메일을 Gmail로 옮깁니다. 보낸메일함도 Gmail 보낸편지함으로 옮길 수 있습니다.
 - **보내기**: Gmail 작성창의 **Pang** 버튼을 누르면, 그 메일이 **내 메일 서버(SMTP)로** 발송됩니다.
 
-> 버전 0.9.0 (베타). **메일팡**은 **크롬 웹 스토어**로 설치하고(등록 준비 중), **메일팡 데몬**·**메일팡 터널**은 이 저장소에서 설치합니다.
+> 버전 0.9.0 (베타). **메일팡**은 **[크롬 웹 스토어](https://chromewebstore.google.com/detail/mailpang/pijncpfhjmomifhkceifadejabpnefhp)** 로 설치하고, **메일팡 데몬**·**메일팡 터널**은 이 저장소에서 설치합니다.
 
 ## 구성
 
@@ -16,7 +16,7 @@ Gmail의 "다른 계정에서 메일 확인(POP3·Gmailify)"과 "다른 주소�
 
 | 구성 | 폴더 | 하는 일 | 어디서 도나 |
 |---|---|---|---|
-| **메일팡** (크롬 확장) | 크롬 웹 스토어 (이 저장소에는 없음) | Gmail 작성창에 Pang 버튼을 넣고, 누르면 숨은참조에 표시 주소(`pang@pang.invalid`)를 넣어 초안으로 저장 | 내 PC 크롬 |
+| **메일팡** (크롬 확장) | [크롬 웹 스토어](https://chromewebstore.google.com/detail/mailpang/pijncpfhjmomifhkceifadejabpnefhp) (이 저장소에는 없음) | Gmail 작성창에 Pang 버튼을 넣고, 누르면 숨은참조에 표시 주소(`pang@pang.invalid`)를 넣어 초안으로 저장 | 내 PC 크롬 |
 | **메일팡 데몬** | [`MailPangDaemon/`](MailPangDaemon/) | ① 메일 서버 → Gmail 이관 ② Pang 표시가 된 초안을 찾아 SMTP로 발송하고 보낸메일함에 사본 저장 | 24시간 켜진 리눅스 서버 |
 | **메일팡 터널** (선택) | [`MailPangTunnel/`](MailPangTunnel/) | 서버 IP가 스팸 차단 목록에 올라 SMTP가 거부될 때 Cloudflare를 거쳐 접속 | 내 Cloudflare 계정 |
 
@@ -71,7 +71,7 @@ Gmail 작성창 ── Pang ──▶ 초안 저장(숨은참조 표시)
 4. 허용된 SMTP 서버만 연결됩니다(`worker.js`의 `ALLOWED_HOSTS`: 비즈메카·네이버·다음·카카오). 다른 서버를 쓰면 여기에 추가 후 다시 배포하세요.
 
 ### 4. 메일팡 (크롬 확장)
-크롬 웹 스토어에서 "**메일팡**(MailPang)"을 설치합니다(등록 준비 중). 확장 코드는 이 저장소에 두지 않습니다.
+[크롬 웹 스토어](https://chromewebstore.google.com/detail/mailpang/pijncpfhjmomifhkceifadejabpnefhp)에서 "**메일팡**(MailPang)"을 설치합니다. 확장 코드는 이 저장소에 두지 않습니다.
 Gmail을 새로고침하면 작성창에 **Pang** 버튼이 생깁니다.
 
 ## 사용법
