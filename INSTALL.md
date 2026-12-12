@@ -278,6 +278,9 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 # 한국 시간
 sudo timedatectl set-timezone Asia/Seoul
 
+# OS 자동 업데이트 후 자동 재시작 켜기 (Ubuntu 기본값은 꺼짐)
+echo 'Unattended-Upgrade::Automatic-Reboot "true";' | sudo tee /etc/apt/apt.conf.d/52unattended-upgrades-local
+
 # 업데이트와 필요한 프로그램
 sudo apt update && sudo apt upgrade -y
 sudo apt install -y python3-pip cron
@@ -289,3 +292,5 @@ sudo apt install -y python3-pip cron
 - **쉬는 서버 회수**: 오라클 공식 문서는 7일 동안 CPU(95번째 백분위)와 네트워크 사용률이 모두 20% 미만인 Always Free 인스턴스를 회수할 **수 있다**고 안내합니다(메모리 기준은 A1에만 적용). **메일팡 데몬**은 CPU를 거의 쓰지 않으므로 문서상으로는 E2.1.Micro도 대상이 될 수 있습니다.
   다만 실제로는 **메일팡 세트** 개발자의 E2.1.Micro 서버가 비슷한 가벼운 작업만 돌리면서 수개월째 회수되지 않았습니다. 그래도 회수 안내 메일이 오면 다시 만들 수 있도록 **config·토큰 파일은 PC에 따로 보관**해 두세요.
 - 보안 업데이트를 자동으로 받으려면: `sudo apt install -y unattended-upgrades` (Ubuntu는 보통 기본으로 켜져 있습니다).
+- **자동 재시작(A-4)**: Ubuntu는 보안 업데이트를 자동으로 설치하지만, 커널처럼 **재시작해야 적용되는 패치는 기본 설정에서 재시작 전까지 효과가 없습니다.** A-4의 설정을 켜 두면 재시작이 필요한 패치가 설치된 날에만(매일이 아님) 패치 직후 자동으로 재시작합니다(보통 아침 6~7시 사이).
+  재시작 뒤에는 cron이 1분 안에 **메일팡 데몬**을 다시 띄우므로 따로 할 일은 없습니다. 적용 확인: `apt-config dump | grep Automatic-Reboot` → `"true"`.
