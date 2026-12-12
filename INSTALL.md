@@ -148,7 +148,7 @@ IMAP은 SSL(993 포트)로 접속합니다.
    ```
    1분마다 확인해서 **메일팡 데몬**이 꺼져 있으면 띄웁니다(이미 돌고 있으면 건너뜀).
 6. **확인**(1~2분 뒤): `tail -n 30 ~/MailPang/MailPangDaemon/MailPangDaemon.log`
-   - `메일팡 데몬 v0.9.0 시작` → 계정마다 `연결 완료`가 보이면 정상입니다.
+   - `메일팡 데몬 v1.0.0 시작` → 계정마다 `연결 완료`가 보이면 정상입니다.
    - `메일팡 설정 오류`가 보이면 config를 고치고 **메일팡 데몬**을 재시작합니다(아래 "재시작").
 7. **SMTP로 시험 메일 1통 보내기**(Pang을 쓸 때만, 계정마다): **메일팡 터널**이 필요한지 여기서 판단합니다.
    ```
@@ -199,7 +199,7 @@ curl -i "https://mailpang-tunnel.<내 계정>.workers.dev/?host=smtp.naver.com&p
 curl -i -H "Authorization: Bearer <터널 토큰>" "https://mailpang-tunnel.<내 계정>.workers.dev/?host=smtp.naver.com&port=465"
 ```
 - 첫 줄(토큰 없음) → `404` 이면 정상(아무나 못 씀).
-- 둘째 줄(토큰 있음) → `426` 과 `X-MailPang-Version: 0.9.0` 이 보이면 정상(웹소켓 전용이라 426이 맞습니다).
+- 둘째 줄(토큰 있음) → `426` 과 `X-MailPang-Version: 1.0.0` 이 보이면 정상(웹소켓 전용이라 426이 맞습니다).
 - 둘째 줄도 404면 `TUNNEL_TOKEN`이 다르게 들어간 것 → 3번의 `secret put`을 다시 합니다.
 
 ### 6-4. 메일팡 데몬에 연결

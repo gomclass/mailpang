@@ -17,7 +17,7 @@ from config import ACCOUNTS_CONFIG
 
 # 메일팡 데몬 (MailPang Daemon). 변경 내역은 git log 참조.
 
-MAILPANG_DAEMON_VERSION="0.9.0"
+MAILPANG_DAEMON_VERSION="1.0.0"
 COMMON_CREDENTIALS = "client_secret.json"
 # IMAP 소켓과 Gmail API(httplib2: build_http()가 socket.getdefaulttimeout()을 따름) 양쪽에 적용된다.
 TIMEOUT = 120

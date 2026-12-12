@@ -17,7 +17,7 @@
 //   - Worker에는 계정·비밀번호·주소를 저장하지 않는다(모두 호출하는 서버의 config에 있음).
 import { connect } from 'cloudflare:sockets';
 
-const VERSION = '0.9.0';
+const VERSION = '1.0.0';
 // 연결을 허용하는 메일 서버(SMTP)와 포트. 목록에 없으면 거절 → 아무 곳에나 붙는 터널로 악용되지 않게.
 const ALLOWED_HOSTS = new Set([
   'ezsmtp.bizmeka.com',   // 비즈메카
