@@ -1,5 +1,5 @@
 import os, imaplib, base64, socket, sys, time, re, html, json, logging, urllib.parse
-import ssl, smtplib, select, struct, threading
+import ssl, smtplib, select, struct, threading, hashlib
 imaplib._MAXLINE = 10 * 1024 * 1024 # 기본값 2048을 10MB로 상향 (긴 줄이 포함된 메일 처리용)
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
@@ -17,7 +17,7 @@ from config import ACCOUNTS_CONFIG
 
 # 메일팡 데몬 (MailPang Daemon). 변경 내역은 git log 참조.
 
-MAILPANG_DAEMON_VERSION="1.0.0"
+MAILPANG_DAEMON_VERSION="1.0.1"
 COMMON_CREDENTIALS = "client_secret.json"
 # IMAP 소켓과 Gmail API(httplib2: build_http()가 socket.getdefaulttimeout()을 따름) 양쪽에 적용된다.
 TIMEOUT = 120
@@ -711,6 +711,10 @@ PANG_CONNECT_TRIES = 5          # SMTP(터널) 연결 시도 횟수(Cloudflare �
 PANG_RETRY_WAIT = 3             # 연결 실패 후 다음 시도까지 대기(초). 마지막 실패 뒤에는 기다리지 않음 -> 최대 대기 12초
 pang_seen = {}                  # {(acc_id, draft_id): (gmail message id, 그 버전을 처음 본 시각)} — 변경 대기용(재시작하면 다시 대기, 무해)
 # 실패한 초안 버전(Gmail message id)은 processed_ids.json의 "<계정>:pang_failed"에 남긴다(재시작해도 재시도·재알림 안 함).
+# 같은 내용 재발송 차단: 발송 후 Gmail 웹 임시보관함에 지워진 초안이 남아 보이고, 그걸 클릭하면 Gmail이 같은 내용을
+# 새 초안(새 message id)으로 다시 저장한다 → 초안 버전 기록으로는 못 막음. 그래서 내용 지문(제목·받는 사람·본문·첨부)을
+# "<계정>:pang_recent"에 "발송시각|지문"으로 남기고, PANG_DUP_SECONDS 안에 같은 지문이면 보내지 않고 초안만 지운 뒤 알린다.
+PANG_DUP_SECONDS = 600
 
 
 class _WSTunnel:
@@ -1021,6 +1025,42 @@ def build_pang_messages(raw, pang):
     return send_bytes, copy_bytes, recipients, info
 
 
+def pang_fingerprint(raw):
+    """초안 내용 지문: 제목 + 받는 사람(받는사람·참조·숨은참조) + 본문 글자(공백 무시) + 첨부(이름·내용 해시).
+    Gmail이 다시 저장하면 MIME 경계·줄바꿈·Message-ID는 바뀔 수 있어 그런 것은 넣지 않는다."""
+    msg = message_from_bytes(raw)
+    subject = decode_mime_header(msg.get("Subject", "")).strip()
+    rcpts = sorted({a.strip().lower() for h in ("To", "Cc", "Bcc") for _, a in _addr_list(msg, h) if a.strip()})
+    plain, htmls, atts = [], [], []
+    for part in msg.walk():
+        if part.is_multipart():
+            continue
+        payload = part.get_payload(decode=True) or b""
+        filename = part.get_filename()
+        ctype = part.get_content_type()
+        if filename or part.get_content_maintype() != "text":
+            atts.append(f"{decode_mime_header(filename or '')}:{hashlib.sha256(payload).hexdigest()}")
+            continue
+        text = payload.decode(part.get_content_charset() or "utf-8", errors="replace")
+        (plain if ctype == "text/plain" else htmls).append(text)
+    body = "".join(plain) if plain else html.unescape(re.sub(r"<[^>]+>", "", "".join(htmls)))
+    body = re.sub(r"\s+", "", body)
+    data = json.dumps([subject, rcpts, body, sorted(atts)], ensure_ascii=False)
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()[:32]
+
+
+def recent_pang_sent_at(acc_id, fp, now):
+    """PANG_DUP_SECONDS 안에 같은 지문으로 보낸 시각(없으면 None)."""
+    for item in processed_ids.get(f"{acc_id}:pang_recent", []):
+        ts, _, old = item.partition("|")
+        try:
+            if old == fp and now - float(ts) < PANG_DUP_SECONDS:
+                return float(ts)
+        except ValueError:
+            continue
+    return None
+
+
 def process_pang(conn, config):
     """표시 주소가 숨은참조에 든 Gmail 초안을 찾아, 같은 버전이 wait_seconds 동안 그대로면 SMTP로 보낸다."""
     acc_id, service, pang = conn["acc_id"], conn["service"], config["pang"]
@@ -1087,10 +1127,18 @@ def send_one_pang(conn, config, draft_id, gmail_id, record_key, seen_at=0):
         if not recipients:
             raise ValueError("받는 사람이 없습니다(받는사람·참조·숨은참조 모두 비어 있음).")
 
+        stage = "중복 확인"
+        fp = pang_fingerprint(raw)
+        dup_at = recent_pang_sent_at(acc_id, fp, time.time())
+        if dup_at is not None:
+            handle_pang_duplicate(conn, draft_id, gmail_id, record_key, subject, to_text, dup_at)
+            return
+
         stage = "SMTP 발송"
         t0 = time.time()
         refused, route = pang_smtp_send(pang, config["imap"], info["from_addr"], recipients, send_bytes)
         remember_processed_id(record_key, gmail_id)   # 발송 성공 즉시 기록(이후 단계 실패 시 중복 발송 방지)
+        remember_processed_id(f"{acc_id}:pang_recent", f"{int(time.time())}|{fp}")
         logger.info(f"[{acc_id}] - 메일팡 발송 성공: {subject[:40]} → {to_text} (Message-ID: {info['message_id']}, 경로: {route}, "
                     f"SMTP {time.time() - t0:.1f}초, 발견→발송 {time.time() - seen_at:.1f}초)")
     except Exception as e:
@@ -1128,11 +1176,30 @@ def send_one_pang(conn, config, draft_id, gmail_id, record_key, seen_at=0):
         report_pang_error(conn, subject, to_text, "메일은 발송됐습니다. 다만: " + " / ".join(problems))
 
 
-def report_pang_error(conn, subject, to_text, reason):
+def handle_pang_duplicate(conn, draft_id, gmail_id, record_key, subject, to_text, dup_at):
+    """최근에 같은 내용을 보낸 초안 → 보내지 않고 초안을 지운 뒤 알린다."""
+    acc_id, service = conn["acc_id"], conn["service"]
+    sent_time = datetime.fromtimestamp(dup_at).strftime("%H:%M:%S")
+    remember_processed_id(record_key, gmail_id)   # 초안 삭제가 실패해도 다음 검사에서 삭제만 재시도(발송 안 함)
+    logger.warning(f"[{acc_id}] - 메일팡 중복 차단: {subject[:40]} → {to_text} ({sent_time}에 같은 내용 발송함, "
+                   f"{PANG_DUP_SECONDS // 60}분 안) draft={draft_id}")
+    note = ""
+    try:
+        service.users().drafts().delete(userId="me", id=draft_id).execute()
+    except Exception as e:
+        note = f" 초안 삭제는 실패했습니다(다음 검사에서 다시 시도): {e}"
+    report_pang_error(conn, subject, to_text,
+                      f"{sent_time}에 같은 내용(제목·받는 사람·본문·첨부)을 이미 보냈기 때문에 이번 초안은 보내지 않고 지웠습니다."
+                      f"{note}\n보낸편지함을 확인하고, 이미 발송된 메일이 임시보관함에 보이면, 클릭하지 말고 새로고침(F5)하세요. "
+                      f"같은 메일을 정말 다시 보내려면 {PANG_DUP_SECONDS // 60}분 뒤에 보내거나 내용을 조금 바꾸고, Pang을 누르세요.",
+                      title_prefix="[MailPang 중복 차단]", heading="⚠️ MailPang 중복 발송 차단")
+
+
+def report_pang_error(conn, subject, to_text, reason, title_prefix="[MailPang Error]", heading="⚠️ MailPang 발송 에러 리포트"):
     try:
         send_error_report(conn["service"], conn["my_email"], None, subject, to_text, reason,
-                          conn["acc_id"], None, title_prefix="[MailPang Error]",
-                          heading="⚠️ MailPang 발송 에러 리포트", sender_label="받는 사람")
+                          conn["acc_id"], None, title_prefix=title_prefix,
+                          heading=heading, sender_label="받는 사람")
     except Exception as e:
         logger.error(f"[{conn['acc_id']}]   [!] 메일팡 에러 리포트 발송 실패: {e}")
 
