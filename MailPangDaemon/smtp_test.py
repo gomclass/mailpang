@@ -52,12 +52,15 @@ try:
 except Exception as e:
     print(f"실패: {e}")
     text = str(e)
-    if any(k in text for k in ("SBL", "RBL", "blacklist", "blocked", "553", "554", "550 5.7")):
-        print("→ 서버 IP가 차단된 것으로 보입니다. INSTALL.md ⑥ 메일팡 터널을 구성하세요.")
+    if any(k in text for k in ("Listed by", "SBL", "XBL", "RBL", "blacklist", "blocked", "553", "554", "550 5.7")):
+        if daemon.pang_tunnel_config(pang):
+            print("→ 메일팡 터널(Cloudflare)의 IP가 차단된 것으로 보입니다. INSTALL.md ⑥대로 서버의 임시 공용 IP를 바꾸고 config의 tunnel 줄을 지우세요.")
+        else:
+            print("→ 서버 IP가 차단된 것으로 보입니다. INSTALL.md ⑥대로 서버의 임시 공용 IP를 바꾸세요.")
     elif "auth" in text.lower() or "535" in text:
         print("→ 로그인 실패입니다. 아이디·비밀번호(앱 비밀번호)와 메일 서비스의 SMTP 사용 설정을 확인하세요.")
     else:
-        print("→ SMTP 주소·security(ssl/starttls)를 확인하세요. 접속 자체가 안 되면 서버 IP 차단일 수 있습니다(⑥ 메일팡 터널).")
+        print("→ SMTP 주소·security(ssl/starttls)를 확인하세요. 접속 자체가 안 되면 서버 IP 차단일 수 있습니다(INSTALL.md ⑥).")
     sys.exit(1)
 if refused:
     print(f"실패: 받는 주소 거부 {refused}")

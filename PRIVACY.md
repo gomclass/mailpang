@@ -1,6 +1,6 @@
 # 개인정보처리방침 (Privacy Policy)
 
-시행일: 2026-12-10
+시행일: 2026-12-10 (최종 수정: 2026-12-23)
 
 이 문서는 **메일팡 세트**(**메일팡** 크롬 확장, **메일팡 데몬**, **메일팡 터널**)가 개인정보를 어떻게 다루는지 설명합니다.
 English version is below.
@@ -15,9 +15,9 @@ English version is below.
 | 다루는 것 | 어떻게 쓰나 | 어디에 남나 |
 |---|---|---|
 | Gmail 작성창 화면(받는 사람 칸, 숨은참조 칸, 저장 표시) | Pang을 누를 때 받는 사람이 있는지 확인하고, 숨은참조에 표시 주소 `pang@pang.invalid`를 넣은 뒤 작성창을 닫습니다. | 사용자의 브라우저 안에서만 처리합니다. 따로 저장하거나 보내지 않습니다. |
-| 켜기/끄기 설정 1개 | Pang 버튼을 보일지 정합니다. | 그 PC 크롬의 확장 저장소(`chrome.storage.local`)에만 저장합니다. 동기화하지 않습니다. |
+| 설정 2개(버튼 켜기/끄기, 버튼 모양) | Pang 버튼을 보일지, 어떤 모양으로 보일지 정합니다. | 그 PC 크롬의 확장 저장소(`chrome.storage.local`)에만 저장합니다. 동기화하지 않습니다. |
 
-- 권한: `storage`(켜기/끄기 저장), `https://mail.google.com/*` 페이지에서만 동작합니다.
+- 권한: `storage`(위 설정 저장), `https://mail.google.com/*` 페이지에서만 동작합니다.
 - 메일 내용을 읽어 가거나, 외부 서버로 요청을 보내는 코드가 없습니다.
 - 초안은 Gmail이 평소처럼 사용자의 Gmail 계정에 저장합니다.
 
@@ -43,7 +43,7 @@ English version is below.
 
 # Privacy Policy (English)
 
-Effective date: 2026-12-10
+Effective date: 2026-12-10 (last updated: 2026-12-23)
 
 This policy covers the **MailPang set**: the **MailPang** Chrome extension, **MailPang Daemon**, and **MailPang Tunnel**.
 
@@ -55,7 +55,7 @@ This policy covers the **MailPang set**: the **MailPang** Chrome extension, **Ma
 
 ## 1. MailPang (Chrome extension)
 - **Gmail compose window content** (recipient fields, Bcc field, saved indicator): when the user clicks Pang, the extension checks that a recipient exists, adds the marker address `pang@pang.invalid` to Bcc, and closes the compose window. This is processed only inside the user's browser and is not stored or transmitted.
-- **One on/off setting**: stored only in `chrome.storage.local` on that computer (not synced).
+- **Two settings (button on/off, button style)**: stored only in `chrome.storage.local` on that computer (not synced).
 - Permissions: `storage`; runs only on `https://mail.google.com/*`. The extension contains no code that sends requests to any external server.
 
 ## 2. MailPang Daemon (self-hosted)

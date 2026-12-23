@@ -17,19 +17,29 @@ from config import ACCOUNTS_CONFIG
 
 # 메일팡 데몬 (MailPang Daemon). 변경 내역은 git log 참조.
 
-MAILPANG_DAEMON_VERSION="1.0.1"
+MAILPANG_DAEMON_VERSION="1.0.2"
 COMMON_CREDENTIALS = "client_secret.json"
 # IMAP 소켓과 Gmail API(httplib2: build_http()가 socket.getdefaulttimeout()을 따름) 양쪽에 적용된다.
 TIMEOUT = 120
 socket.setdefaulttimeout(TIMEOUT)
 
-# 세션 유지 시간(초). 경과하면 IMAP/Gmail 연결을 끊고 재접속한다.
-SESSION_SECONDS = 120
+# 세션 유지 시간(분). 경과하면 그 계정만 IMAP/Gmail 연결을 끊고 재접속한다. 계정(config id)별로 자동조정해 파일에 저장한다.
+# - 하루 1번(DAILY_RESTART_HOUR시 정기 재시작으로 다시 뜬 직후): 지난 판정 뒤로 끊김이 없던 계정은 +SESSION_STEP
+# - IMAP 연결이 끊기면: 그 계정만 -SESSION_STEP 저장 후 프로그램 종료(cron이 다시 띄움)
+SESSION_DEFAULT = 10
+SESSION_MIN = 3
+SESSION_MAX = 120
+SESSION_STEP = 10
+SESSION_STATE_FILE = "session_state.json"
+# {"last_judged": 마지막 판정 시각, "accounts": {acc_id: {"minutes": 분, "last_cut": 마지막 끊김 시각 또는 ""}}} — main() 시작 시 파일에서 읽는다.
+session_state = {}
+SESSION_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"   # 글자 순서 = 시간 순서라 그대로 비교한다
+
+# 하루 1번 정기 재시작 시각(시). 이 시각 이후 처음 확인할 때 종료한다(건너뛰지 않게 >= 비교).
+# 2026-12-22 8시 → 새벽 1시(사용자 결정). 설정 오류 알림 메일도 이 재시작 때마다 다시 온다.
+DAILY_RESTART_HOUR = 1
 
 # 처리 완료 메일의 Message-ID 기록 파일(중복 이관 방지). 계정(config id)별로 최근 N개만 보관한다.
-# 하루 1번 정기 재시작 시각(시). 설정 오류 알림 메일이 이 재시작 때마다 다시 오므로 볼 만한 시간(오전 8시)으로 둔다.
-DAILY_RESTART_HOUR = 8
-
 PROCESSED_IDS_FILE = "processed_ids.json"
 PROCESSED_IDS_MAX = 100
 processed_ids = {}  # {acc_id: [Message-ID, ...]} — main() 시작 시 파일에서 읽어 채운다.
@@ -369,6 +379,88 @@ def send_error_report(service, my_email, uid, subject, sender, reason, acc_id, w
     except Exception as e:
         logger.error(f"[{acc_id}] !!! 에러 리포트 발송 실패: {e}")
 
+def _saved_time(value):
+    """저장된 시각이 형식에 맞으면 그대로, 아니면 빈 문자열."""
+    try:
+        return datetime.strptime(value, SESSION_TIME_FORMAT).strftime(SESSION_TIME_FORMAT)
+    except (TypeError, ValueError):
+        return ""
+
+def load_session_state():
+    """session_state.json을 읽어 설정에 있는 모든 계정의 상태를 만든다. 없거나 틀린 값은 기본값(판정 시각은 지금)."""
+    data = {}
+    if os.path.exists(SESSION_STATE_FILE):
+        try:
+            with open(SESSION_STATE_FILE, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                raise ValueError("최상위가 dict가 아님")
+        except Exception as e:
+            logger.warning(f"{SESSION_STATE_FILE} 읽기 실패, 기본값({SESSION_DEFAULT}분)으로 시작합니다: {e}")
+            data = {}
+    saved_accounts = data.get("accounts")
+    saved_accounts = saved_accounts if isinstance(saved_accounts, dict) else {}
+    accounts = {}
+    for config in ACCOUNTS_CONFIG:
+        saved = saved_accounts.get(config["id"])
+        saved = saved if isinstance(saved, dict) else {}
+        minutes = saved.get("minutes")
+        if type(minutes) is not int:
+            minutes = SESSION_DEFAULT
+        accounts[config["id"]] = {"minutes": max(SESSION_MIN, min(minutes, SESSION_MAX)),
+                                  "last_cut": _saved_time(saved.get("last_cut"))}
+    return {"last_judged": _saved_time(data.get("last_judged")) or datetime.now().strftime(SESSION_TIME_FORMAT),
+            "accounts": accounts}
+
+def is_daily_due():
+    """오늘 DAILY_RESTART_HOUR시가 지났고, 그 뒤로 아직 판정하지 않았으면 True."""
+    now = datetime.now()
+    due = now.replace(hour=DAILY_RESTART_HOUR, minute=0, second=0, microsecond=0)
+    return now >= due and session_state["last_judged"] < due.strftime(SESSION_TIME_FORMAT)
+
+def save_session_state():
+    temp_file = SESSION_STATE_FILE + ".tmp"
+    try:
+        with open(temp_file, 'w', encoding='utf-8') as f:
+            json.dump(session_state, f, ensure_ascii=False, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp_file, SESSION_STATE_FILE)
+    except Exception as e:
+        logger.warning(f"{SESSION_STATE_FILE} 저장 실패: {e}")
+
+def judge_sessions():
+    """하루 1번: 지난 판정 뒤로 끊김이 없던 계정은 세션 유지 시간을 늘린다."""
+    since = session_state["last_judged"]
+    for acc_id, st in session_state["accounts"].items():
+        old = st["minutes"]
+        if st["last_cut"] >= since:
+            logger.info(f"[{acc_id}] 세션 유지 시간 {old}분 그대로({st['last_cut']}에 끊김)")
+        else:
+            st["minutes"] = min(old + SESSION_STEP, SESSION_MAX)
+            logger.info(f"[{acc_id}] 세션 유지 시간 {old}분 → {st['minutes']}분({since} 이후 끊김 없음)")
+    session_state["last_judged"] = datetime.now().strftime(SESSION_TIME_FORMAT)
+
+def shorten_session_if_cut(conn):
+    """처리 중 오류가 IMAP 끊김 때문이면 그 계정의 세션 유지 시간을 줄여 저장한다.
+    Gmail API 오류(IMAP은 살아 있음)와 접속 후 SESSION_MIN분 안의 끊김(세션 길이와 무관)은 줄이지 않는다."""
+    elapsed = (time.time() - conn["session_start"]) / 60
+    try:
+        if conn["server"].noop()[0] == "OK":
+            return
+    except Exception:
+        pass
+    acc_id = conn["acc_id"]
+    if elapsed < SESSION_MIN:
+        logger.info(f"[{acc_id}] IMAP 끊김(접속 {elapsed:.1f}분 뒤): {SESSION_MIN}분 안이라 세션 유지 시간은 그대로 둡니다.")
+        return
+    st = session_state["accounts"][acc_id]
+    old = st["minutes"]
+    st["minutes"] = max(old - SESSION_STEP, SESSION_MIN)
+    st["last_cut"] = datetime.now().strftime(SESSION_TIME_FORMAT)
+    save_session_state()
+    logger.info(f"[{acc_id}] IMAP 끊김(접속 {elapsed:.1f}분 뒤): 세션 유지 시간 {old}분 → {st['minutes']}분")
+
 def load_processed_ids():
     """processed_ids.json -> {acc_id: [Message-ID, ...]} (오래된 것이 앞). 없거나 깨졌으면 빈 dict."""
     if not os.path.exists(PROCESSED_IDS_FILE):
@@ -690,7 +782,7 @@ def setup_folders(server, config, acc_id):
             sent = {"folder": sent_folder,
                     "success_folder": success_folder, "success_name": send_success,
                     "error_folder": err_folder, "error_name": send_error}
-            logger.info(f"[{acc_id}] 보낸메일 동기화 켜짐.")   # 2분마다 재접속 시 찍히므로 짧게
+            logger.info(f"[{acc_id}] 보낸메일 동기화 켜짐.")   # 재접속마다 찍히므로 짧게
     return error_action, error_folder, sent
 
 # ==========================================
@@ -701,14 +793,19 @@ def setup_folders(server, config, acc_id):
 #   Gmail 초안 → (표시 주소 제거, 보낸사람 교체) → SMTP 발송 → 원본 서버 보낸메일함에 사본 저장(IMAP APPEND)
 #   → Gmail 초안 삭제. 실패하면 초안은 그대로 두고 Gmail로 [MailPang Error] 알림.
 # 클라우드 서버 IP가 스팸 차단 목록(예: Spamhaus SBL)에 올라 회사 SMTP가 접속·로그인을 거부하면
-# → pang.tunnel(메일팡 터널, Cloudflare Worker, "use": True)을 거쳐 접속한다. SMTP가 되는 서버면 "use": False(직접 발송).
+# → pang.tunnel(메일팡 터널, Cloudflare Worker)을 거쳐 접속한다. SMTP가 되는 서버면 tunnel을 적지 않는다(직접 발송).
 #   SMTP TLS는 이 프로그램이 메일 서버와 직접 맺으므로 터널은 암호화된 바이트만 옮긴다(비밀번호·내용을 볼 수 없음).
 
 PANG_BCC = "pang@pang.invalid"   # 확장이 숨은참조에 넣는 표시 주소(고정, 확장 content.js PANG_ADDR과 같아야 함)
 PANG_SMTP_PORTS = {"ssl": 465, "starttls": 587}
 PANG_MAX_PER_CHECK = 3          # 한 번 검사에 보내는 최대 초안 수
-PANG_CONNECT_TRIES = 5          # SMTP(터널) 연결 시도 횟수(Cloudflare 지점에 따라 연결이 가끔 실패)
-PANG_RETRY_WAIT = 3             # 연결 실패 후 다음 시도까지 대기(초). 마지막 실패 뒤에는 기다리지 않음 -> 최대 대기 12초
+# SMTP 재시도 2가지가 아래 두 값을 같이 쓴다(최대 시도 횟수·간격). 마지막 실패 뒤에는 기다리지 않음 -> 각각 최대 대기 12초
+#  ① 연결 실패: Cloudflare 지점에 따라 터널 연결이 가끔 실패
+#  ② 차단 목록 거부: 연결은 됐는데 메일 서버가 접속 IP를 스팸 차단 목록(Spamhaus XBL·CSS 등)으로 거부.
+#     터널(Cloudflare)의 나가는 IP는 여러 사용자가 같이 쓰고 연결마다 바뀌므로, 새로 연결하면 목록에 없는 IP가 걸릴 수 있다.
+PANG_CONNECT_TRIES = 5          # 최대 시도 횟수
+PANG_RETRY_WAIT = 3             # 실패 후 다음 시도까지 대기(초)
+PANG_BLOCKLIST_MARKS = ("listed by", "spamhaus")   # 거부 응답에 이 글자가 있으면 차단 목록 거부로 본다(소문자 비교)
 pang_seen = {}                  # {(acc_id, draft_id): (gmail message id, 그 버전을 처음 본 시각)} — 변경 대기용(재시작하면 다시 대기, 무해)
 # 실패한 초안 버전(Gmail message id)은 processed_ids.json의 "<계정>:pang_failed"에 남긴다(재시작해도 재시도·재알림 안 함).
 # 같은 내용 재발송 차단: 발송 후 Gmail 웹 임시보관함에 지워진 초안이 남아 보이고, 그걸 클릭하면 Gmail이 같은 내용을
@@ -870,17 +967,18 @@ def _make_smtp_classes(tunnel, trace=None):
 
 def pang_tunnel_config(pang):
     """pang.tunnel 설정 -> 쓸 터널 dict(url·token) 또는 None(직접 발송).
-    - tunnel은 반드시 적고, use는 True/False 둘 중 하나여야 한다(없거나 다른 값이면 설정 오류 — 어느 쪽인지 헷갈리지 않게).
-    - use: False → 직접 발송(url·token은 없어도 되고, 남아 있어도 무시).
-    - use: True인데 url·token이 비어 있으면 조용히 직접 보내지 않고 설정 오류로 멈춘다."""
+    - tunnel이 없으면 직접 발송, 있으면 터널 사용(선택 항목).
+    - tunnel이 있는데 url·token이 비어 있으면 조용히 직접 보내지 않고 설정 오류로 멈춘다.
+    - 1.0.1까지의 "use"도 받는다: False면 직접 발송, True는 없는 것과 같다."""
     tunnel = pang.get("tunnel")
-    if not isinstance(tunnel, dict) or not isinstance(tunnel.get("use"), bool):
-        raise ValueError('config의 pang에 "tunnel": {"use": True, "url": …, "token": …}(터널 사용) '
-                         '또는 "tunnel": {"use": False}(직접 발송)를 적어 주세요.')
-    if not tunnel["use"]:
+    if tunnel is None:
+        return None
+    if not isinstance(tunnel, dict):
+        raise ValueError('pang.tunnel은 {"url": …, "token": …} 모양이어야 합니다. 메일팡 터널을 쓰지 않으면 tunnel 줄을 지우세요.')
+    if tunnel.get("use") is False:
         return None
     if not tunnel.get("url") or not tunnel.get("token"):
-        raise ValueError('pang.tunnel.use가 True인데 url 또는 token이 비어 있습니다.')
+        raise ValueError('pang.tunnel의 url 또는 token이 비어 있습니다. 메일팡 터널을 쓰지 않으면 tunnel 줄을 지우세요.')
     return tunnel
 
 
@@ -908,15 +1006,35 @@ def check_pang_config(pang):
     from_addr = parseaddr(str(pang.get("from") or ""))[1]
     if "@" not in from_addr:
         problems.append('pang.from(보내는 사람, 예: "홍길동 <hong@example.com>")을 적어 주세요.')
-    wait = pang.get("wait_seconds", 5)
+    wait = pang.get("wait_seconds", 10)
     if isinstance(wait, bool) or not isinstance(wait, (int, float)) or wait < 0:
         problems.append(f'pang.wait_seconds는 0 이상의 숫자여야 합니다(지금: {wait!r}).')
     return problems
 
 
+def _is_blocklist_reject(e):
+    """메일 서버가 접속 IP를 스팸 차단 목록으로 거부한 오류인지(예: 553 [Sniper]Listed by XBL ... spamhaus)."""
+    text = str(e).lower()
+    return any(m in text for m in PANG_BLOCKLIST_MARKS)
+
+
 def pang_smtp_send(pang, imap_cfg, envelope_from, recipients, raw_bytes):
     """SMTP로 발송 -> (일부 거부된 받는 사람 dict, 경로 '터널 ICN'/'직접').
-    전부 거부되거나 연결·로그인 실패면 예외(메시지에 경로 포함)."""
+    전부 거부되거나 연결·로그인 실패면 예외(메시지에 경로 포함).
+    차단 목록 거부면 새로 연결해 PANG_CONNECT_TRIES번까지 다시 시도(PANG_RETRY_WAIT초 간격)."""
+    for attempt in range(1, PANG_CONNECT_TRIES + 1):
+        try:
+            return _pang_smtp_send_once(pang, imap_cfg, envelope_from, recipients, raw_bytes)
+        except RuntimeError as e:
+            if attempt >= PANG_CONNECT_TRIES or not _is_blocklist_reject(e):
+                raise
+            logger.warning(f"SMTP 차단 목록 거부({attempt}/{PANG_CONNECT_TRIES}) — "
+                           f"{PANG_RETRY_WAIT}초 뒤 새로 연결해 다시 시도: {e}")
+            time.sleep(PANG_RETRY_WAIT)
+
+
+def _pang_smtp_send_once(pang, imap_cfg, envelope_from, recipients, raw_bytes):
+    """연결(PANG_CONNECT_TRIES번 재시도)~로그인~발송 1회."""
     smtp_cfg = pang["smtp"]
     security = (smtp_cfg.get("security") or "ssl").lower()
     if security not in PANG_SMTP_PORTS:
@@ -1066,7 +1184,7 @@ def process_pang(conn, config):
     acc_id, service, pang = conn["acc_id"], conn["service"], config["pang"]
     record_key = f"{acc_id}:pang"   # 발송 완료한 초안 버전(Gmail message id) — 초안 삭제 실패 시 중복 발송 방지
     failed_key = f"{acc_id}:pang_failed"   # 실패(알림 보냄)한 초안 버전 — 같은 버전은 자동 재시도 안 함
-    wait = float(pang.get("wait_seconds", 5))
+    wait = float(pang.get("wait_seconds", 10))
     now = time.time()
 
     resp = service.users().drafts().list(userId="me", q=f"bcc:{PANG_BCC}", maxResults=20).execute()
@@ -1204,10 +1322,87 @@ def report_pang_error(conn, subject, to_text, reason, title_prefix="[MailPang Er
         logger.error(f"[{conn['acc_id']}]   [!] 메일팡 에러 리포트 발송 실패: {e}")
 
 
+def connect_account(config, pang_problems, pang_problems_reported):
+    """계정 하나의 IMAP/Gmail 연결을 만든다. 실패하면 프로그램을 종료한다(cron이 다시 띄움)."""
+    acc_id = config["id"]
+    token_file = config["gmail"]["token_file"]
+    
+    if not os.path.exists(token_file):
+        logger.info(f"[{acc_id}] 인증 토큰({token_file})이 없습니다. 인증 절차를 시작합니다.")
+        get_gmail_service(token_file)
+        logger.info(f"[{acc_id}] 새 인증 토큰이 생성되었습니다.")
+        
+    logger.info(f"[{acc_id}] IMAP/Gmail 서버 연결 중...")
+    try:
+        server = imaplib.IMAP4_SSL(config["imap"]["host"])
+        server.login(config["imap"]["user"], config["imap"]["pass"])
+        trash_folder = get_trash_folder(server)
+        error_action, error_folder, sent = setup_folders(server, config, acc_id)
+        # 메일팡: 발송 사본을 저장할 원본 서버 보낸메일함
+        pang_ok = "pang" in config and acc_id not in pang_problems
+        pang_sent_folder = get_sent_folder(list_folders(server)) if pang_ok else None
+        if pang_ok and not pang_sent_folder:
+            logger.error(f"[{acc_id}] 메일팡: 보낸메일함(\\Sent)을 찾지 못해 발송 사본은 저장되지 않습니다.")
+        server.select("INBOX")
+        
+        service = get_gmail_service(token_file)
+        profile = service.users().getProfile(userId='me').execute()
+        my_email = profile.get('emailAddress')
+
+        if acc_id in pang_problems and acc_id not in pang_problems_reported:
+            pang_problems_reported.add(acc_id)
+            try:
+                send_error_report(service, my_email, None, "메일팡 설정 오류", "config.py",
+                                  "\n".join(pang_problems[acc_id]) + "\n이 계정의 메일팡 발송은 꺼져 있습니다(받은메일 이관은 계속). "
+                                  f"config.py를 고친 뒤 재시작하세요(늦어도 다음 날 {DAILY_RESTART_HOUR}시 이후 정기 재시작 때 반영).", acc_id, None,
+                                  title_prefix="[MailPang Error]", heading="⚠️ MailPang 설정 오류", sender_label="파일")
+            except Exception as e:
+                logger.error(f"[{acc_id}]   [!] 메일팡 설정 오류 알림 발송 실패: {e}")
+
+        conn = {
+            "acc_id": acc_id,
+            "server": server,
+            "service": service,
+            "trash_folder": trash_folder,
+            "my_email": my_email,
+            # 계정별 웹메일 바로가기 URL(비즈메카 외에는 None -> 버튼 생략)
+            "webmail_url": get_webmail_url(config["imap"]["host"]),
+            "polling_time": config.get("polling_time", 10),
+            "success_action": config.get("success_action", "휴지통이동"),
+            "error_action": error_action,
+            "error_folder": error_folder,   # error_action이 메일함 이름일 때
+            "sent": sent,                   # 보낸메일 동기화 설정. None이면 꺼짐
+            "config": config,
+            "pang_sent_folder": pang_sent_folder,   # 메일팡 발송 사본 저장 메일함
+            "pang_ok": pang_ok,                     # 메일팡 설정이 있고 검사 통과
+
+            "session_start": time.time(),
+            "next_check": time.time() # 시작하자마자 첫 검사를 위해 현재 시간 기록
+        }
+        logger.info(f"[{acc_id}] 연결 완료(세션 유지 {session_state['accounts'][acc_id]['minutes']}분).")
+        return conn
+    except Exception as e:
+        logger.error(f"[{acc_id}] 초기 연결 실패: {e}")
+        os._exit(1)
+
+
+def close_connection(conn):
+    try:
+        conn["server"].close()
+        conn["server"].logout()
+    except Exception:
+        pass
+
+
 def main():
-    global processed_ids
+    global processed_ids, session_state
     processed_ids = load_processed_ids()
+    session_state = load_session_state()
     logger.info(f"메일팡 데몬 v{MAILPANG_DAEMON_VERSION} 시작(순차/Polling 모드).")
+    if not run_once:
+        if is_daily_due():
+            judge_sessions()
+        save_session_state()
 
     # 메일팡 설정을 미리 검사. 틀린 계정은 메일팡만 끄고(받은메일 이관은 계속) 로그 + 알림 메일 1회(실행마다).
     pang_problems = {}
@@ -1218,153 +1413,85 @@ def main():
                 pang_problems[config["id"]] = problems
                 for msg in problems:
                     logger.error(f"[{config['id']}] 메일팡 설정 오류: {msg}")
-                logger.error(f"[{config['id']}] 메일팡 설정 오류로 이 계정의 메일팡 발송은 꺼집니다(받은메일 이관은 계속). config.py를 고친 뒤 재시작하세요(늦어도 다음 날 오전 8시 정기 재시작 때 반영).")
+                logger.error(f"[{config['id']}] 메일팡 설정 오류로 이 계정의 메일팡 발송은 꺼집니다(받은메일 이관은 계속). config.py를 고친 뒤 재시작하세요(늦어도 다음 날 {DAILY_RESTART_HOUR}시 이후 정기 재시작 때 반영).")
     pang_problems_reported = set()
     
-    # 시작한 날. 8시대에 시작했다면 그날은 다시 종료하지 않게(무한 재시작 방지) 날짜로 구분한다.
-    start_day = datetime.now().day
+    # 1. 순차적으로 모든 계정 연결 수립
+    connections = [connect_account(config, pang_problems, pang_problems_reported) for config in ACCOUNTS_CONFIG]
 
+    # 2. 순차 반복 처리 루프
     while True:
-        # 하루 1번 정기 재시작: 시작한 다음 날 오전 8시대(DAILY_RESTART_HOUR)가 되면 종료하고 cron이 1분 안에 다시 띄운다.
-        # (오래 도는 프로세스의 메모리·연결 상태를 매일 새로 시작하는 안전장치. 세션 재연결(2분)마다 확인)
-        now = datetime.now()
-        if now.hour == DAILY_RESTART_HOUR and now.day != start_day:
+        # 하루 1번 정기 재시작: DAILY_RESTART_HOUR시가 지났는데 오늘 판정을 안 했으면 종료하고 cron이 1분 안에 다시 띄운다.
+        # 세션 판정은 다시 뜬 직후(main 시작)에 한다. 판정 시각을 파일에 저장하므로 같은 날 또 종료하지 않는다.
+        # (오래 도는 프로세스의 메모리·연결 상태를 매일 새로 시작하는 안전장치)
+        if not run_once and is_daily_due():
             logger.info(f"{DAILY_RESTART_HOUR}시 정기 재시작을 위해 프로그램을 종료합니다.")
-            sys.exit(0)
+            break
 
-        connections = []
-        session_start_time = time.time()
-        
-        # 1. 순차적으로 모든 계정 연결 수립
-        for config in ACCOUNTS_CONFIG:
-            acc_id = config["id"]
-            token_file = config["gmail"]["token_file"]
-            
-            if not os.path.exists(token_file):
-                logger.info(f"[{acc_id}] 인증 토큰({token_file})이 없습니다. 인증 절차를 시작합니다.")
-                get_gmail_service(token_file)
-                logger.info(f"[{acc_id}] 새 인증 토큰이 생성되었습니다.")
-                
-            logger.info(f"[{acc_id}] IMAP/Gmail 서버 연결 중...")
-            try:
-                server = imaplib.IMAP4_SSL(config["imap"]["host"])
-                server.login(config["imap"]["user"], config["imap"]["pass"])
-                trash_folder = get_trash_folder(server)
-                error_action, error_folder, sent = setup_folders(server, config, acc_id)
-                # 메일팡: 발송 사본을 저장할 원본 서버 보낸메일함
-                pang_ok = "pang" in config and acc_id not in pang_problems
-                pang_sent_folder = get_sent_folder(list_folders(server)) if pang_ok else None
-                if pang_ok and not pang_sent_folder:
-                    logger.error(f"[{acc_id}] 메일팡: 보낸메일함(\\Sent)을 찾지 못해 발송 사본은 저장되지 않습니다.")
-                server.select("INBOX")
-                
-                service = get_gmail_service(token_file)
-                profile = service.users().getProfile(userId='me').execute()
-                my_email = profile.get('emailAddress')
+        # 세션 유지 시간이 지난 계정만 끊고 재접속
+        for i, conn in enumerate(connections):
+            minutes = session_state["accounts"][conn["acc_id"]]["minutes"]
+            if not run_once and time.time() - conn["session_start"] >= minutes * 60:
+                logger.info(f"[{conn['acc_id']}] 세션 유지 시간({minutes}분) 경과. 재접속합니다.")
+                close_connection(conn)
+                connections[i] = connect_account(conn["config"], pang_problems, pang_problems_reported)
 
-                if acc_id in pang_problems and acc_id not in pang_problems_reported:
-                    pang_problems_reported.add(acc_id)
-                    try:
-                        send_error_report(service, my_email, None, "메일팡 설정 오류", "config.py",
-                                          "\n".join(pang_problems[acc_id]) + "\n이 계정의 메일팡 발송은 꺼져 있습니다(받은메일 이관은 계속). "
-                                          "config.py를 고친 뒤 재시작하세요(늦어도 다음 날 오전 8시 정기 재시작 때 반영).", acc_id, None,
-                                          title_prefix="[MailPang Error]", heading="⚠️ MailPang 설정 오류", sender_label="파일")
-                    except Exception as e:
-                        logger.error(f"[{acc_id}]   [!] 메일팡 설정 오류 알림 발송 실패: {e}")
-
-                connections.append({
-                    "acc_id": acc_id,
-                    "server": server,
-                    "service": service,
-                    "trash_folder": trash_folder,
-                    "my_email": my_email,
-                    # 계정별 웹메일 바로가기 URL(비즈메카 외에는 None -> 버튼 생략)
-                    "webmail_url": get_webmail_url(config["imap"]["host"]),
-                    "polling_time": config.get("polling_time", 60),
-                    "success_action": config.get("success_action", "휴지통이동"),
-                    "error_action": error_action,
-                    "error_folder": error_folder,   # error_action이 메일함 이름일 때
-                    "sent": sent,                   # 보낸메일 동기화 설정. None이면 꺼짐
-                    "config": config,
-                    "pang_sent_folder": pang_sent_folder,   # 메일팡 발송 사본 저장 메일함
-                    "pang_ok": pang_ok,                     # 메일팡 설정이 있고 검사 통과
-
-                    "next_check": time.time() # 시작하자마자 첫 검사를 위해 현재 시간 기록
-                })
-                logger.info(f"[{acc_id}] 연결 완료.")
-            except Exception as e:
-                logger.error(f"[{acc_id}] 초기 연결 실패: {e}")
-                os._exit(1)
-                
-        # 2. 순차 반복 처리 루프
-        while True:
-            current_time = time.time()
-            
-            # 세션 유지 시간이 경과했으면 안전하게 연결을 종료하고 재접속 (run_once 모드가 아닐 때)
-            if not run_once and (current_time - session_start_time) >= SESSION_SECONDS:
-                logger.info(f"세션 유지 시간({SESSION_SECONDS // 60}분) 경과. 재접속합니다.")
-                break
-                
-            for conn in connections:
-                # 해당 계정의 검사 주기가 돌아왔는지 확인
-                if current_time >= conn["next_check"]:
-                    try:
-                        process_unread(
-                            conn["server"], 
-                            conn["service"], 
-                            conn["acc_id"], 
-                            conn["my_email"], 
-                            conn["trash_folder"],
-                            conn["success_action"],
-                            conn["error_action"],
-                            conn["webmail_url"],
-                            conn["error_folder"]
-                        )
-                        if conn["sent"]:
-                            process_sent(
-                                conn["server"],
-                                conn["service"],
-                                conn["acc_id"],
-                                conn["my_email"],
-                                conn["sent"],
-                                conn["webmail_url"]
-                            )
-                    except Exception as e:
-                        logger.error(f"[{conn['acc_id']}] 처리 중 치명적 오류 발생: {e}")
-                        os._exit(1)
-
-                    # 메일팡 발송. 여기서 난 오류는 받은메일 이관을 멈추지 않도록 로그만 남긴다.
-                    if conn["pang_ok"]:
-                        try:
-                            process_pang(conn, conn["config"])
-                        except Exception as e:
-                            logger.error(f"[{conn['acc_id']}] 메일팡 처리 중 오류: {e}")
-                    
-                    # 처리 완료 후, 현재 시간 기준으로 다음 검사 시간 갱신
-                    conn["next_check"] = time.time() + conn["polling_time"]
-                    
-            if run_once:
-                logger.info("run_once 모드: 전체 계정 처리가 완료되어 프로그램을 종료합니다.")
-                break
-                
-            # 모든 계정 중 가장 먼저 돌아오는 다음 검사 시간까지 대기
-            sleep_time = min(c["next_check"] for c in connections) - time.time()
-            if sleep_time > 0:
-                time.sleep(sleep_time)
-            else:
-                time.sleep(1) # 시간 계산 오차 방지용 최소 대기
-            
-        # 3. 종료 시 연결 해제
+        current_time = time.time()
         for conn in connections:
-            try:
-                conn["server"].close()
-                conn["server"].logout()
-            except:
-                pass
+            # 해당 계정의 검사 주기가 돌아왔는지 확인
+            if current_time >= conn["next_check"]:
+                try:
+                    process_unread(
+                        conn["server"], 
+                        conn["service"], 
+                        conn["acc_id"], 
+                        conn["my_email"], 
+                        conn["trash_folder"],
+                        conn["success_action"],
+                        conn["error_action"],
+                        conn["webmail_url"],
+                        conn["error_folder"]
+                    )
+                    if conn["sent"]:
+                        process_sent(
+                            conn["server"],
+                            conn["service"],
+                            conn["acc_id"],
+                            conn["my_email"],
+                            conn["sent"],
+                            conn["webmail_url"]
+                        )
+                except Exception as e:
+                    logger.error(f"[{conn['acc_id']}] 처리 중 치명적 오류 발생: {e}")
+                    if not run_once:
+                        shorten_session_if_cut(conn)
+                    os._exit(1)
+
+                # 메일팡 발송. 여기서 난 오류는 받은메일 이관을 멈추지 않도록 로그만 남긴다.
+                if conn["pang_ok"]:
+                    try:
+                        process_pang(conn, conn["config"])
+                    except Exception as e:
+                        logger.error(f"[{conn['acc_id']}] 메일팡 처리 중 오류: {e}")
+                
+                # 처리 완료 후, 현재 시간 기준으로 다음 검사 시간 갱신
+                conn["next_check"] = time.time() + conn["polling_time"]
                 
         if run_once:
+            logger.info("run_once 모드: 전체 계정 처리가 완료되어 프로그램을 종료합니다.")
             break
             
+        # 모든 계정 중 가장 먼저 돌아오는 다음 검사 시간까지 대기
+        sleep_time = min(c["next_check"] for c in connections) - time.time()
+        if sleep_time > 0:
+            time.sleep(sleep_time)
+        else:
+            time.sleep(1) # 시간 계산 오차 방지용 최소 대기
+        
+    # 3. 종료 시 연결 해제
+    for conn in connections:
+        close_connection(conn)
+
     logger.info("프로그램 종료.")
 
 if __name__ == "__main__":
