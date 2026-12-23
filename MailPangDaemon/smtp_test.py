@@ -1,6 +1,6 @@
 # 메일팡 SMTP 시험: config.py의 pang 설정으로 시험 메일 1통을 실제로 보낸다.
 # 데몬과 같은 발송 코드를 쓰므로 터널 설정(pang.tunnel)도 그대로 따른다.
-# 접속만 보는 확인과 달리, 서버 IP 차단(SBL·RBL 등)이 보낼 때 드러나는 경우까지 잡는다.
+# 접속만 보는 확인과 달리, 내 리눅스 서버 IP 차단(SBL·RBL 등)이 보낼 때 드러나는 경우까지 잡는다.
 #
 # 사용(MailPangDaemon 폴더에서): python3 smtp_test.py <계정 id> [받는 주소]
 #   받는 주소를 생략하면 pang.from 주소(자기 자신)로 보낸다.
@@ -56,11 +56,11 @@ except Exception as e:
         if daemon.pang_tunnel_config(pang):
             print("→ 메일팡 터널(Cloudflare)의 IP가 차단된 것으로 보입니다. INSTALL.md ⑥대로 서버의 임시 공용 IP를 바꾸고 config의 tunnel 줄을 지우세요.")
         else:
-            print("→ 서버 IP가 차단된 것으로 보입니다. INSTALL.md ⑥대로 서버의 임시 공용 IP를 바꾸세요.")
+            print("→ 내 리눅스 서버 IP가 차단된 것으로 보입니다. INSTALL.md ⑥대로 서버의 임시 공용 IP를 바꾸세요.")
     elif "auth" in text.lower() or "535" in text:
         print("→ 로그인 실패입니다. 아이디·비밀번호(앱 비밀번호)와 메일 서비스의 SMTP 사용 설정을 확인하세요.")
     else:
-        print("→ SMTP 주소·security(ssl/starttls)를 확인하세요. 접속 자체가 안 되면 서버 IP 차단일 수 있습니다(INSTALL.md ⑥).")
+        print("→ SMTP 주소·security(ssl/starttls)를 확인하세요. 접속 자체가 안 되면 내 리눅스 서버 IP 차단일 수 있습니다(INSTALL.md ⑥).")
     sys.exit(1)
 if refused:
     print(f"실패: 받는 주소 거부 {refused}")

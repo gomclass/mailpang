@@ -32,7 +32,7 @@ ACCOUNTS_CONFIG = [
             },
             "from": "홍길동 <hong@example.com>",  # 받는 사람에게 보이는 보낸 사람
             "wait_seconds": 10,          # Pang 뒤 초안이 이 시간(초) 동안 그대로면 발송(편집 중 발송 방지)
-            # (선택) 서버 IP가 차단되면 먼저 임시 공용 IP를 바꾸세요(INSTALL.md ⑥). 바꿀 수 없을 때만 메일팡 터널을 배포하고 아래 줄의 주석을 푸세요.
+            # (선택) 내 리눅스 서버 IP가 차단되면 먼저 임시 공용 IP를 바꾸세요(INSTALL.md ⑥). 바꿀 수 없을 때만 메일팡 터널을 배포하고 아래 줄의 주석을 푸세요.
             # "tunnel": {"url": "wss://mailpang-tunnel.<내 계정>.workers.dev", "token": "터널에 넣은 TUNNEL_TOKEN 값"},
         },
     },
